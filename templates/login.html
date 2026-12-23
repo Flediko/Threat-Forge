@@ -1,0 +1,217 @@
+{% extends "base.html" %}
+
+{% block title %}Authentication Portal — ThreatForge{% endblock %}
+{% block body_class %}auth-shell{% endblock %}
+
+{% block content %}
+{% if logout_success %}
+<div class="auth-toast" role="status" aria-live="polite" data-auth-toast>
+    <span class="auth-toast-mark" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none"><path d="m5 10 3.2 3.2L15.5 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <span class="auth-toast-message"><strong>Signed out</strong><span>{{ logout_success }}</span></span>
+    <button type="button" class="auth-toast-close" aria-label="Dismiss notification" data-dismiss-toast>×</button>
+    <span class="auth-toast-timer" aria-hidden="true"></span>
+</div>
+{% endif %}
+<div class="auth-page-container">
+    <div class="auth-glass-card glass-card">
+        <!-- Brand Header with Shield Emblem -->
+        <div class="auth-header">
+            <div class="auth-shield-glow">
+                <svg class="tf-icon auth-shield-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                    <path d="m9 12 2 2 4-4"/>
+                </svg>
+            </div>
+            <h1 class="auth-title">ThreatForge</h1>
+            <p class="auth-subtitle">Enterprise Vulnerability &amp; Application Security Portal</p>
+        </div>
+
+        {% if login_error %}
+        <div class="tf-alert tf-alert-danger" role="alert" style="margin-bottom:1rem;">
+            <svg class="tf-icon tf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+            <div>{{ login_error }}</div>
+        </div>
+        {% endif %}
+
+        {% if register_error %}
+        <div class="tf-alert tf-alert-danger" role="alert" style="margin-bottom:1rem;">
+            <svg class="tf-icon tf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+            <div>{{ register_error }}</div>
+        </div>
+        {% endif %}
+
+        {% if register_success %}
+        <div class="tf-alert tf-alert-success" role="alert" style="margin-bottom:1rem;">
+            <svg class="tf-icon tf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+            <div>{{ register_success }}</div>
+        </div>
+        {% endif %}
+
+        <!-- Tab Controls -->
+        <div class="auth-tabs-wrap">
+            <button type="button" class="auth-tab-btn {% if not register_error and not register_success %}active{% endif %}" onclick="switchAuthTab('login')">
+                <svg class="tf-icon tf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line></svg>
+                <span>Sign In</span>
+            </button>
+            <button type="button" class="auth-tab-btn {% if register_error or register_success %}active{% endif %}" onclick="switchAuthTab('register')">
+                <svg class="tf-icon tf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="8.5" cy="7" r="4"></circle><line x1="20" y1="8" x2="20" y2="14"></line><line x1="23" y1="11" x2="17" y2="11"></line></svg>
+                <span>Create Account</span>
+            </button>
+        </div>
+
+
+        <!-- Form 1: Login -->
+        <div id="tab-login" class="auth-pane {% if not register_error and not register_success %}active{% endif %}">
+            <form method="POST" action="{% url 'login' %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="login">
+
+                <div class="tf-form-group">
+                    <label class="tf-label" for="login-ident">Operator Identity (Username or Email)</label>
+                    <div style="position:relative;">
+                        <input type="text" id="login-ident" name="ident" class="tf-input" placeholder="e.g. admin or analyst" required autofocus style="padding-left:2.4rem;">
+                        <svg class="tf-icon tf-icon-sm input-icon-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                    </div>
+                </div>
+
+                <div class="tf-form-group">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.3rem;">
+                        <label class="tf-label" for="login-pwd" style="margin-bottom:0;">Access Key / Password</label>
+                    </div>
+                    <div style="position:relative;">
+                        <input type="password" id="login-pwd" name="password" class="tf-input" placeholder="Enter password" required style="padding-left:2.4rem;padding-right:2.4rem;">
+                        <svg class="tf-icon tf-icon-sm input-icon-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+                        <button type="button" class="btn-toggle-eye" onclick="togglePasswordVisibility('login-pwd', this)" title="Show password" aria-pressed="false" aria-label="Show password">
+                            <svg class="eye-icon eye-open" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                            <svg class="eye-icon eye-closed" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a16 16 0 0 1-3.1 3.8M6.2 6.2C3.6 8 2 12 2 12s3.6 7 10 7c1 0 2-.2 2.8-.5"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="auth-form-tools"><a href="{% url 'forgot_password' %}">Forgot password?</a><span>5 attempts before temporary lock</span></div>
+
+                <button type="submit" class="tf-btn tf-btn-primary tf-btn-block" style="padding:0.85rem;font-size:0.96rem;margin-top:1.25rem;">
+                    <span>Continue to ThreatForge &rarr;</span>
+                </button>
+            </form>
+        </div>
+
+        <!-- Form 2: Register -->
+        <div id="tab-register" class="auth-pane {% if register_error or register_success %}active{% endif %}">
+            <form method="POST" action="{% url 'login' %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="register">
+
+                <div class="tf-form-group">
+                    <label class="tf-label" for="reg-uname">Username</label>
+                    <input type="text" id="reg-uname" name="username" class="tf-input" placeholder="e.g. alex_sec" minlength="3" maxlength="30" autocomplete="username" required>
+                    <small class="tf-field-hint">3–30 characters: letters, numbers, and underscores only.</small>
+                </div>
+
+                <div class="tf-form-group">
+                    <label class="tf-label" for="reg-mail">Email Address</label>
+                    <input type="email" id="reg-mail" name="email" class="tf-input" placeholder="analyst@domain.com" autocomplete="email" required>
+                </div>
+
+                <div class="tf-form-group">
+                    <label class="tf-label" for="reg-pwd">Password</label>
+                    <div style="position:relative;">
+                        <input type="password" id="reg-pwd" name="password" class="tf-input" placeholder="Create a strong password" minlength="10" autocomplete="new-password" required style="padding-right:2.6rem;">
+                        <button type="button" class="btn-toggle-eye" onclick="togglePasswordVisibility('reg-pwd', this)" title="Show password" aria-pressed="false" aria-label="Show password">
+                            <svg class="eye-icon eye-open" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                            <svg class="eye-icon eye-closed" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a16 16 0 0 1-3.1 3.8M6.2 6.2C3.6 8 2 12 2 12s3.6 7 10 7c1 0 2-.2 2.8-.5"/></svg>
+                        </button>
+                    </div>
+                    <small class="tf-field-hint">At least 10 characters with at least one letter and one number.</small>
+                </div>
+
+                <div class="tf-form-group">
+                    <label class="tf-label" for="reg-confirm">Confirm Password</label>
+                    <div style="position:relative;">
+                        <input type="password" id="reg-confirm" name="confirm_password" class="tf-input" placeholder="Repeat password" minlength="10" autocomplete="new-password" required style="padding-right:2.6rem;">
+                        <button type="button" class="btn-toggle-eye" onclick="togglePasswordVisibility('reg-confirm', this)" title="Show password" aria-pressed="false" aria-label="Show password">
+                            <svg class="eye-icon eye-open" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                            <svg class="eye-icon eye-closed" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a16 16 0 0 1-3.1 3.8M6.2 6.2C3.6 8 2 12 2 12s3.6 7 10 7c1 0 2-.2 2.8-.5"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <label class="auth-terms-check" for="agree-terms">
+                    <input type="checkbox" id="agree-terms" name="agree_terms" required>
+                    <span>I agree to the <a href="{% url 'terms' %}" target="_blank" rel="noopener">Terms of Use</a>.</span>
+                </label>
+
+                <button type="submit" class="tf-btn tf-btn-primary tf-btn-block auth-submit-button">
+                    <span>Provision Account &rarr;</span>
+                </button>
+            </form>
+        </div>
+
+        <!-- Security Guard Footer Note -->
+        <div class="auth-footer-note">
+            <svg class="tf-icon tf-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--cyan);"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+            <span>Passwords use salted PBKDF2-SHA256 hashing with 200,000 rounds.</span>
+        </div>
+    </div>
+
+    <aside class="auth-visual-panel" aria-label="ThreatForge security overview">
+        <div class="auth-visual-topline"><span class="auth-visual-kicker">ThreatForge</span><span class="auth-visual-status">Application security</span></div>
+        <div class="auth-visual-art" aria-hidden="true">
+            <div class="auth-orbit auth-orbit-outer"></div>
+            <div class="auth-orbit auth-orbit-middle"></div>
+            <div class="auth-orbit auth-orbit-inner"></div>
+            <svg class="auth-visual-shield" viewBox="0 0 120 140" fill="none">
+                <path d="M60 8 105 25v37c0 31-19 54-45 69C34 116 15 93 15 62V25L60 8Z" fill="url(#shieldFill)" stroke="#83d9d3" stroke-width="1.5"/>
+                <path d="M60 23 91 35v27c0 22-12 38-31 50C41 100 29 84 29 62V35l31-12Z" stroke="#83d9d3" stroke-opacity=".38"/>
+                <path d="m45 65 10 10 21-23" stroke="#b7f0e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+                <defs><linearGradient id="shieldFill" x1="20" y1="10" x2="99" y2="128" gradientUnits="userSpaceOnUse"><stop stop-color="#1f555d" stop-opacity=".92"/><stop offset="1" stop-color="#15232e" stop-opacity=".92"/></linearGradient></defs>
+            </svg>
+            <span class="auth-art-node node-one"></span><span class="auth-art-node node-two"></span><span class="auth-art-node node-three"></span>
+        </div>
+        <div class="auth-visual-copy"><h2>Security checks for web applications.</h2><p>Review scan activity and findings. Administrators can manage users and reports.</p></div>
+        <div class="auth-visual-metrics"><div><span>CHECKS</span><strong>9 SCANNER MODULES</strong></div><div><span>REPORTS</span><strong>PDF AND CSV</strong></div><div><span>ACCESS</span><strong>USER AND ADMIN ROLES</strong></div></div>
+    </aside>
+</div>
+
+<script>
+function switchAuthTab(tab) {
+    document.querySelectorAll('.auth-tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.auth-pane').forEach(p => p.classList.remove('active'));
+
+    if (tab === 'login') {
+        document.querySelectorAll('.auth-tab-btn')[0].classList.add('active');
+        document.getElementById('tab-login').classList.add('active');
+    } else {
+        document.querySelectorAll('.auth-tab-btn')[1].classList.add('active');
+        document.getElementById('tab-register').classList.add('active');
+    }
+}
+
+const authToast = document.querySelector('[data-auth-toast]');
+if (authToast) {
+    const dismissToast = () => {
+        authToast.classList.add('is-leaving');
+        window.setTimeout(() => authToast.remove(), 220);
+    };
+    authToast.querySelector('[data-dismiss-toast]').addEventListener('click', dismissToast);
+    window.setTimeout(dismissToast, 5200);
+}
+
+
+function togglePasswordVisibility(inputId, btn) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    if (input.type === 'password') {
+        input.type = 'text';
+        btn.setAttribute('aria-pressed', 'true');
+        btn.title = 'Hide password';
+        btn.setAttribute('aria-label', 'Hide password');
+    } else {
+        input.type = 'password';
+        btn.setAttribute('aria-pressed', 'false');
+        btn.title = 'Show password';
+        btn.setAttribute('aria-label', 'Show password');
+    }
+}
+</script>
+{% endblock %}

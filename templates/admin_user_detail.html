@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+
+{% block title %}{{ user.username }} · User account · ThreatForge{% endblock %}
+{% block content %}
+<div class="admin-user-page">
+    <div class="admin-user-page-top">
+        <a class="admin-user-back" href="{% url 'admin_panel' %}?view=users">Back to user accounts</a>
+        <span>Account #{{ user.id }}</span>
+    </div>
+
+    <section class="admin-user-profile">
+        <div class="admin-user-avatar" aria-hidden="true">{{ user.username|first|upper }}</div>
+        <div class="admin-user-profile-copy">
+            <h1>{{ user.username }}</h1>
+            <p>{{ user.email }}</p>
+        </div>
+        <div class="admin-user-profile-badges">
+            <span class="admin-role role-{{ user.role }}">{{ user.role|title }}</span>
+            <span class="admin-status {% if user.is_active %}status-active{% else %}status-disabled{% endif %}">{% if user.is_active %}Active{% else %}Disabled{% endif %}</span>
+        </div>
+    </section>
+
+    <section class="admin-user-metrics" aria-label="User scan statistics">
+        <article><span>Total scans</span><strong>{{ scan_count }}</strong><small>Completed audits</small></article>
+        <article><span>Average risk score</span><strong>{{ average_risk }}<small>/100</small></strong><small>Across this user's scans</small></article>
+        <article><span>Total findings</span><strong>{{ total_findings }}</strong><small>Across all completed audits</small></article>
+        <article><span>High severity</span><strong>{{ high_findings }}</strong><small>High severity findings</small></article>
+    </section>
+
+    <section class="admin-user-content-grid">
+        <section class="admin-panel" aria-labelledby="account-details-title">
+            <div class="admin-panel-heading"><div><h2 id="account-details-title">Account details</h2><p>Access and account activity</p></div></div>
+            <dl class="admin-user-detail-list">
+                <div><dt>Account ID</dt><dd>{{ user.id }}</dd></div>
+                <div><dt>Role</dt><dd>{{ user.role|title }}</dd></div>
+                <div><dt>Status</dt><dd>{% if user.is_active %}Active{% else %}Disabled{% endif %}</dd></div>
+                <div><dt>Failed logins</dt><dd>{{ user.failed_logins|default:0 }}</dd></div>
+                <div><dt>Locked until</dt><dd>{{ user.locked_until|default:"Not locked" }}</dd></div>
+                <div><dt>Created</dt><dd>{{ user.created_at|default:"Unknown" }}</dd></div>
+                <div><dt>Last login (UTC)</dt><dd>{{ user.last_login_at|default:"Never" }}</dd></div>
+                <div><dt>Findings</dt><dd>{{ high_findings }} high · {{ medium_findings }} medium · {{ low_findings }} low</dd></div>
+            </dl>
+        </section>
+
+        <section class="admin-panel" aria-labelledby="edit-account-title">
+            <div class="admin-panel-heading"><div><h2 id="edit-account-title">Edit profile</h2><p>Update the account's username and email</p></div></div>
+            <form id="user-edit-form" class="admin-user-edit-form">
+                {% csrf_token %}
+                <input type="hidden" name="user_id" value="{{ user.id }}">
+                <label class="admin-form-field" for="edit-username">Username<input id="edit-username" name="username" value="{{ user.username }}" required minlength="3" maxlength="30" pattern="[A-Za-z0-9_]+" autocomplete="off"></label>
+                <label class="admin-form-field" for="edit-email">Email<input id="edit-email" name="email" value="{{ user.email }}" type="email" required maxlength="254" autocomplete="off"></label>
+                <p id="user-edit-feedback" class="admin-page-feedback" role="status" hidden></p>
+                <button type="submit" class="admin-primary-button">Save changes</button>
+            </form>
+        </section>
+    </section>
+
+    <section class="admin-panel" aria-labelledby="user-scans-title">
+        <div class="admin-panel-heading"><div><h2 id="user-scans-title">Scan history</h2><p>All completed audits for {{ user.username }}</p></div><span class="admin-chart-total">{{ scan_count }} scans</span></div>
+        <div class="admin-table-wrap">
+            <table class="admin-table" data-paginate data-page-size="10">
+                <thead><tr><th>Scan</th><th>Started (UTC)</th><th>Target</th><th>Grade</th><th>Risk score</th><th>Findings</th><th>Authorized</th></tr></thead>
+                <tbody>
+                    {% for scan in scans %}
+                    <tr>
+                        <td class="tf-cell-num">#{{ scan.id }}</td><td class="tf-cell-num">{{ scan.started_at }}</td><td class="admin-target-cell tf-cell-target">{{ scan.target }}</td>
+                        <td class="tf-cell-nowrap"><span class="grade-pill grade-{{ scan.grade|lower }}">{{ scan.grade }}</span></td><td class="tf-cell-num">{{ scan.risk_score }}/100</td>
+                        <td class="tf-cell-nowrap"><div class="tf-sev-counts"><span class="tf-sev-chip{% if scan.high_count %} is-high{% endif %}">{{ scan.high_count }}H</span><span class="tf-sev-chip{% if scan.medium_count %} is-med{% endif %}">{{ scan.medium_count }}M</span><span class="tf-sev-chip{% if scan.low_count %} is-low{% endif %}">{{ scan.low_count }}L</span></div></td>
+                        <td class="tf-cell-nowrap">{% if scan.authorized_confirmed %}Yes{% else %}No{% endif %}</td>
+                    </tr>
+                    {% empty %}<tr><td colspan="7" class="admin-empty-cell">No completed scans for this account</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>
+<script>
+document.getElementById('user-edit-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const feedback = document.getElementById('user-edit-feedback');
+    feedback.hidden = true;
+    try {
+        const response = await fetch("{% url 'admin_user_edit' %}", {
+            method: 'POST',
+            headers: { 'X-CSRFToken': form.querySelector('[name=csrfmiddlewaretoken]').value },
+            body: new FormData(form)
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error(result.error || 'Could not update this account.');
+        feedback.textContent = result.message;
+        feedback.classList.remove('is-error');
+        feedback.hidden = false;
+        window.setTimeout(() => window.location.reload(), 600);
+    } catch (error) {
+        feedback.textContent = error.message;
+        feedback.classList.add('is-error');
+        feedback.hidden = false;
+    }
+});
+</script>
+{% endblock %}
