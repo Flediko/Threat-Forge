@@ -2,6 +2,7 @@
 Django settings for ThreatForge project.
 """
 
+import importlib.util
 import os
 from pathlib import Path
 from urllib.parse import urlparse
@@ -14,6 +15,8 @@ try:
     HAVE_PYMYSQL = True
 except ImportError:
     HAVE_PYMYSQL = False
+
+HAVE_WHITENOISE = importlib.util.find_spec("whitenoise") is not None
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -100,6 +103,7 @@ if IS_PRODUCTION:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     CSRF_TRUSTED_ORIGINS = [PUBLIC_BASE_URL]
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 else:
     if not SECRET_KEY:
         SECRET_KEY = "django-insecure-threatforge-local-development-only-key-do-not-deploy"
@@ -120,6 +124,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    *(["whitenoise.middleware.WhiteNoiseMiddleware"] if HAVE_WHITENOISE else []),
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -185,6 +190,9 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
+STATIC_ROOT = BASE_DIR / "staticfiles"
+if HAVE_WHITENOISE:
+    WHITENOISE_USE_FINDERS = True
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
