@@ -11,7 +11,9 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
+from urllib.parse import parse_qs, urlparse
 
 try:
     import pymysql
@@ -19,6 +21,15 @@ try:
     HAVE_PYMYSQL = True
 except ImportError:
     HAVE_PYMYSQL = False
+
+try:
+    import psycopg
+    from psycopg.rows import dict_row as psycopg_dict_row
+    HAVE_PSYCOPG = True
+except ImportError:
+    psycopg = None
+    psycopg_dict_row = None
+    HAVE_PSYCOPG = False
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SQLITE_PATH = PROJECT_ROOT / "data" / "threatforge.db"
@@ -49,13 +60,34 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def is_using_mysql(db_path: str | Path | None = None) -> bool:
-    """Use SQLite only for explicit tests; normal app data always uses WAMP MySQL."""
+def get_database_url() -> str:
+    """Return the configured PostgreSQL/Supabase DATABASE_URL, if any."""
+    return os.environ.get("DATABASE_URL", "").strip()
+
+
+def get_db_backend(db_path: str | Path | None = None) -> str:
+    """Return 'sqlite', 'postgres', or 'mysql' for the active database."""
     if db_path is not None or os.environ.get("USE_SQLITE") == "1":
-        return False
+        return "sqlite"
+    if get_database_url().startswith(("postgres://", "postgresql://")):
+        if not HAVE_PSYCOPG:
+            raise RuntimeError(
+                "psycopg is required for PostgreSQL/Supabase mode. Install requirements.txt."
+            )
+        return "postgres"
     if not HAVE_PYMYSQL:
         raise RuntimeError("PyMySQL is required for WAMP mode. Install requirements.txt.")
-    return True
+    return "mysql"
+
+
+def is_using_mysql(db_path: str | Path | None = None) -> bool:
+    """Return True when the active backend is WAMP MySQL."""
+    return get_db_backend(db_path) == "mysql"
+
+
+def is_using_postgres(db_path: str | Path | None = None) -> bool:
+    """Return True when the active backend is PostgreSQL / Supabase."""
+    return get_db_backend(db_path) == "postgres"
 
 
 def resolve_db_path(db_path: str | Path | None = None) -> Path:
@@ -94,13 +126,76 @@ class MySQLConnectionWrapper:
         self._conn.close()
 
 
+_PG_INSERT_RETURNING_RE = re.compile(
+    r"^\s*INSERT\s+INTO\s+(users|scans|scan_activity|activity_log)\b",
+    re.IGNORECASE,
+)
+
+
+class PostgresCursorWrapper:
+    """Cursor wrapper exposing sqlite/pymysql-style lastrowid and row access."""
+
+    def __init__(self, raw_cur, lastrowid: int | None = None):
+        self._cur = raw_cur
+        self.lastrowid = lastrowid
+
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
+    @property
+    def description(self):
+        return self._cur.description
+
+    def fetchone(self):
+        return self._cur.fetchone()
+
+    def fetchall(self):
+        return self._cur.fetchall()
+
+    def close(self):
+        self._cur.close()
+
+
+class PostgresConnectionWrapper:
+    """Thin wrapper around psycopg 3 connection to match sqlite execute interface."""
+
+    def __init__(self, raw_conn):
+        self._conn = raw_conn
+
+    def execute(self, sql: str, params: tuple | list = ()):
+        cur = self._conn.cursor()
+        pg_sql = sql.replace("?", "%s")
+        wants_id = bool(_PG_INSERT_RETURNING_RE.match(pg_sql)) and "RETURNING" not in pg_sql.upper()
+        if wants_id:
+            pg_sql = pg_sql.rstrip().rstrip(";") + " RETURNING id;"
+        cur.execute(pg_sql, params or None)
+        lastrowid = None
+        if wants_id:
+            row = cur.fetchone()
+            if row is not None and "id" in row and row["id"] is not None:
+                lastrowid = int(row["id"])
+        return PostgresCursorWrapper(cur, lastrowid=lastrowid)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+
 @contextmanager
 def get_conn(db_path: str | Path | None = None):
     """
-    Context manager that opens a connection (WAMP MySQL by default, or SQLite
-    when db_path is provided), commits on success, and always closes.
+    Context manager that opens a connection (PostgreSQL/Supabase when DATABASE_URL
+    is set, WAMP MySQL by default, or SQLite when db_path/USE_SQLITE=1 is provided),
+    commits on success, and always closes.
     """
-    if is_using_mysql(db_path):
+    backend = get_db_backend(db_path)
+    if backend == "mysql":
         conn = pymysql.connect(
             host=MYSQL_HOST,
             port=MYSQL_PORT,
@@ -112,6 +207,30 @@ def get_conn(db_path: str | Path | None = None):
             autocommit=False,
         )
         wrapper = MySQLConnectionWrapper(conn)
+        try:
+            yield wrapper
+            wrapper.commit()
+        except Exception:
+            wrapper.rollback()
+            raise
+        finally:
+            wrapper.close()
+    elif backend == "postgres":
+        dsn = get_database_url()
+        parsed = urlparse(dsn)
+        connect_kwargs = {
+            "row_factory": psycopg_dict_row,
+            "autocommit": False,
+            "prepare_threshold": None,
+        }
+        if "sslmode" not in parse_qs(parsed.query) and (parsed.hostname or "") not in (
+            "localhost",
+            "127.0.0.1",
+            "::1",
+        ):
+            connect_kwargs["sslmode"] = "require"
+        conn = psycopg.connect(dsn, **connect_kwargs)
+        wrapper = PostgresConnectionWrapper(conn)
         try:
             yield wrapper
             wrapper.commit()
@@ -140,7 +259,8 @@ def init_db(db_path: str | Path | None = None) -> None:
     Create the database (if MySQL) and the users, scans, and activity_log tables.
     Safe to call repeatedly.
     """
-    if is_using_mysql(db_path):
+    backend = get_db_backend(db_path)
+    if backend == "mysql":
         # 1. Ensure database exists on WAMP MySQL server
         server_conn = pymysql.connect(
             host=MYSQL_HOST,
@@ -243,6 +363,98 @@ def init_db(db_path: str | Path | None = None) -> None:
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
                 """
+            )
+    elif backend == "postgres":
+        # PostgreSQL / Supabase mode (do not attempt CREATE DATABASE)
+        with get_conn(db_path) as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS users (
+                    id SERIAL PRIMARY KEY,
+                    username VARCHAR(100) UNIQUE NOT NULL,
+                    email VARCHAR(255) UNIQUE NOT NULL,
+                    password_hash VARCHAR(255) NOT NULL,
+                    salt VARCHAR(64) NOT NULL,
+                    role VARCHAR(20) NOT NULL DEFAULT 'user',
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    failed_logins INTEGER NOT NULL DEFAULT 0,
+                    locked_until VARCHAR(50),
+                    created_at VARCHAR(50) NOT NULL,
+                    last_login_at VARCHAR(50)
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS scans (
+                    id SERIAL PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    target VARCHAR(500) NOT NULL,
+                    started_at VARCHAR(50) NOT NULL,
+                    duration_sec DOUBLE PRECISION,
+                    risk_score INTEGER,
+                    grade VARCHAR(10),
+                    total_findings INTEGER,
+                    high_count INTEGER,
+                    medium_count INTEGER,
+                    low_count INTEGER,
+                    report_json TEXT NOT NULL,
+                    authorized_confirmed INTEGER NOT NULL DEFAULT 0
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS activity_log (
+                    id SERIAL PRIMARY KEY,
+                    user_id INTEGER,
+                    username VARCHAR(100),
+                    action VARCHAR(100) NOT NULL,
+                    detail TEXT,
+                    ip VARCHAR(64),
+                    created_at VARCHAR(50) NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS scan_activity (
+                    id SERIAL PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    username VARCHAR(100) NOT NULL,
+                    target VARCHAR(500) NOT NULL,
+                    scan_mode VARCHAR(16) NOT NULL,
+                    status VARCHAR(20) NOT NULL,
+                    progress VARCHAR(255) NOT NULL,
+                    started_at VARCHAR(50) NOT NULL,
+                    updated_at VARCHAR(50) NOT NULL,
+                    finished_at VARCHAR(50),
+                    scan_id INTEGER,
+                    error TEXT
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS user_preferences (
+                    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    onboarding_completed INTEGER NOT NULL DEFAULT 0,
+                    prefs_json TEXT NOT NULL,
+                    updated_at VARCHAR(50) NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_scans_user_id ON scans(user_id);"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_scans_started_at ON scans(started_at);"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_activity_created_at ON activity_log(created_at);"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_scan_activity_status_started ON scan_activity(status, started_at);"
             )
     else:
         # SQLite mode (for test suites)
@@ -782,13 +994,17 @@ def reserve_scan_slot(
     hour_ago = (now_dt - timedelta(hours=1)).strftime(fmt)
     stale_cutoff = (now_dt - timedelta(minutes=stale_after_minutes)).strftime(fmt)
     cleanup_cutoff = (now_dt - timedelta(days=7)).strftime(fmt)
-    mysql = is_using_mysql(db_path)
+    backend = get_db_backend(db_path)
+    mysql = backend == "mysql"
 
     with get_conn(db_path) as conn:
-        if mysql:
+        if backend == "mysql":
             got = conn.execute("SELECT GET_LOCK('threatforge_scan_slots', 10) AS got;").fetchone()
             if not got or int(dict(got).get("got") or 0) != 1:
                 return None, "busy"
+        elif backend == "postgres":
+            # Transaction-scoped advisory lock; auto-released on commit/rollback.
+            conn.execute("SELECT pg_advisory_xact_lock(74839201);")
         else:
             conn.execute("BEGIN IMMEDIATE;")
         try:

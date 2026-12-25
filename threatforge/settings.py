@@ -5,7 +5,7 @@ Django settings for ThreatForge project.
 import importlib.util
 import os
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -154,12 +154,35 @@ TEMPLATES = [
 WSGI_APPLICATION = "threatforge.wsgi.application"
 
 USE_SQLITE = os.environ.get("USE_SQLITE", "0") == "1"
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 
 if USE_SQLITE:
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": BASE_DIR / "db.sqlite3",
+        }
+    }
+elif DATABASE_URL.startswith(("postgres://", "postgresql://")):
+    _db = urlparse(DATABASE_URL)
+    _db_query = parse_qs(_db.query)
+    _pg_host = _db.hostname or ""
+    _pg_options = {"prepare_threshold": None}
+    if "sslmode" in _db_query and _db_query["sslmode"]:
+        _pg_options["sslmode"] = _db_query["sslmode"][0]
+    elif _pg_host not in ("localhost", "127.0.0.1", "::1"):
+        _pg_options["sslmode"] = "require"
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": unquote(_db.path.lstrip("/")) or "postgres",
+            "USER": unquote(_db.username or ""),
+            "PASSWORD": unquote(_db.password or ""),
+            "HOST": _pg_host,
+            "PORT": str(_db.port or 5432),
+            "CONN_MAX_AGE": 0,
+            "DISABLE_SERVER_SIDE_CURSORS": True,
+            "OPTIONS": _pg_options,
         }
     }
 else:

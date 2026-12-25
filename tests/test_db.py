@@ -12,6 +12,7 @@ Run with:
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
@@ -25,6 +26,7 @@ from services.auth import (
     verify_password,
 )
 from services.db import (
+    PostgresConnectionWrapper,
     create_user,
     delete_scan,
     get_scan,
@@ -212,6 +214,110 @@ def test_target_policy():
             os.environ["ALLOW_PRIVATE_TARGETS"] = prev
 
 
+def test_postgres_supabase_config_and_wrapper():
+    """Verify DATABASE_URL parsing for Supabase/PostgreSQL and wrapper SQL translation."""
+    project_root = Path(__file__).resolve().parent.parent
+    supabase_url = (
+        "postgresql://postgres.proj:p%40ss%231@aws-0-ap-south-1.pooler.supabase.com:6543/postgres"
+    )
+    code = (
+        "import json, threatforge.settings as s; "
+        "print(json.dumps(s.DATABASES['default'], default=str))"
+    )
+
+    # 1. With USE_SQLITE unset and DATABASE_URL set -> PostgreSQL backend configured for pooler
+    env_pg = {k: v for k, v in os.environ.items() if k != "USE_SQLITE"}
+    env_pg["DATABASE_URL"] = supabase_url
+    env_pg["TF_DISABLE_DOTENV"] = "1"
+    res_pg = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(project_root),
+        env=env_pg,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert res_pg.returncode == 0, f"settings failed: {res_pg.stdout} {res_pg.stderr}"
+    db_cfg = json.loads(res_pg.stdout.strip().splitlines()[-1])
+    assert db_cfg["ENGINE"] == "django.db.backends.postgresql", db_cfg
+    assert db_cfg["NAME"] == "postgres", db_cfg
+    assert db_cfg["USER"] == "postgres.proj", db_cfg
+    assert db_cfg["PASSWORD"] == "p@ss#1", db_cfg
+    assert db_cfg["HOST"] == "aws-0-ap-south-1.pooler.supabase.com", db_cfg
+    assert db_cfg["PORT"] == "6543", db_cfg
+    assert db_cfg["CONN_MAX_AGE"] == 0, db_cfg
+    assert db_cfg["DISABLE_SERVER_SIDE_CURSORS"] is True, db_cfg
+    assert db_cfg["OPTIONS"]["prepare_threshold"] is None, db_cfg
+    assert db_cfg["OPTIONS"]["sslmode"] == "require", db_cfg
+
+    # 2. USE_SQLITE=1 must still override DATABASE_URL for offline tests
+    env_sq = dict(env_pg)
+    env_sq["USE_SQLITE"] = "1"
+    res_sq = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(project_root),
+        env=env_sq,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert res_sq.returncode == 0, f"sqlite override failed: {res_sq.stdout} {res_sq.stderr}"
+    sq_cfg = json.loads(res_sq.stdout.strip().splitlines()[-1])
+    assert sq_cfg["ENGINE"] == "django.db.backends.sqlite3", sq_cfg
+
+    # 3. Verify PostgresConnectionWrapper placeholder and RETURNING id handling
+    executed = []
+
+    class FakeCursor:
+        rowcount = 1
+        description = [("id",)]
+
+        def __init__(self):
+            self._last_sql = ""
+
+        def execute(self, sql, params=None):
+            self._last_sql = sql
+            executed.append((sql, params))
+
+        def fetchone(self):
+            return {"id": 42} if "RETURNING id" in self._last_sql else {"ok": 1}
+
+        def fetchall(self):
+            return []
+
+        def close(self):
+            pass
+
+    class FakeConn:
+        def cursor(self):
+            return FakeCursor()
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    wrapper = PostgresConnectionWrapper(FakeConn())
+
+    c_ins = wrapper.execute("INSERT INTO users (username, email) VALUES (?, ?);", ("a", "b"))
+    assert c_ins.lastrowid == 42, f"Expected lastrowid 42, got {c_ins.lastrowid}"
+    assert "%s, %s" in executed[-1][0] and executed[-1][0].endswith("RETURNING id;"), executed[-1]
+    assert executed[-1][1] == ("a", "b"), executed[-1]
+
+    c_pref = wrapper.execute("INSERT INTO user_preferences (user_id, prefs_json) VALUES (?, ?);", (1, "{}"))
+    assert c_pref.lastrowid is None, f"Expected None lastrowid, got {c_pref.lastrowid}"
+    assert "RETURNING" not in executed[-1][0].upper(), executed[-1]
+
+    c_sel = wrapper.execute("SELECT * FROM users WHERE id = ?;", (42,))
+    assert c_sel.lastrowid is None, f"Expected None lastrowid, got {c_sel.lastrowid}"
+    assert "RETURNING" not in executed[-1][0].upper(), executed[-1]
+    assert "%s" in executed[-1][0] and "?" not in executed[-1][0], executed[-1]
+
+
 if __name__ == "__main__":
     print("Running ThreatForge database, auth & security hardening tests...\n")
     suite = [
@@ -219,6 +325,7 @@ if __name__ == "__main__":
         ("PBKDF2 hashing + 5-failure lockout", test_password_hashing_and_lockout),
         ("Admin role enforcement + self/last-admin guards", test_admin_permissions_and_safeguards),
         ("ALLOW_PRIVATE_TARGETS policy check", test_target_policy),
+        ("PostgreSQL/Supabase DATABASE_URL config & wrapper", test_postgres_supabase_config_and_wrapper),
     ]
     results = [run_test(name, fn) for name, fn in suite]
     print("\n" + "=" * 50)

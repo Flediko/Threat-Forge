@@ -1400,7 +1400,8 @@ def admin_export_dataset(request):
             writer = csv.writer(output)
             writer.writerow([column[0] for column in cursor.description])
             for row in rows:
-                writer.writerow([_csv_safe_value(value) for value in row])
+                row_values = row.values() if isinstance(row, dict) else row
+                writer.writerow([_csv_safe_value(value) for value in row_values])
             archive.writestr(filename, "\ufeff" + output.getvalue())
 
         finding_rows = conn.execute("SELECT s.id, s.target, s.started_at, u.username, s.report_json FROM scans s LEFT JOIN users u ON u.id = s.user_id ORDER BY s.id;").fetchall()
