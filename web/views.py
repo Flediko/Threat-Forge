@@ -507,7 +507,11 @@ def login_view(request):
                 register_error = "Passwords do not match."
             else:
                 try:
-                    local_setup = ipaddress.ip_address(request.META.get("REMOTE_ADDR", "")).is_loopback
+                    local_setup = (
+                        not settings.IS_PRODUCTION
+                        and not request.META.get("HTTP_X_FORWARDED_FOR")
+                        and ipaddress.ip_address(request.META.get("REMOTE_ADDR", "")).is_loopback
+                    )
                 except ValueError:
                     local_setup = False
                 res = register_user(

@@ -66,6 +66,7 @@ from scanner.url_input import validate_url
 from services.auth import register_user, reserve_scan
 from services.db import (
     finish_scan_activity,
+    get_user_by_username,
     init_db,
     insert_scan,
     list_scans_for_user,
@@ -617,6 +618,110 @@ def test_history_pagination_and_no_embedded_report_json():
             assert "SENTINEL_FULL_REPORT_BLOB_00" in detail.content.decode("utf-8")
 
 
+def test_first_user_admin_bootstrap_guard():
+    # 1. Proxied request (X-Forwarded-For present, as on Render) with loopback REMOTE_ADDR
+    with tempfile.TemporaryDirectory() as tmp:
+        db_file = Path(tmp) / "proxied.db"
+        init_db(db_file)
+        with patch.dict(
+            os.environ, {"USE_SQLITE": "1", "THREATFORGE_DB_PATH": str(db_file)}, clear=False
+        ), override_settings(
+            IS_PRODUCTION=False,
+            ALLOWED_HOSTS=["localhost", "testserver"],
+            SESSION_ENGINE="django.contrib.sessions.backends.cache",
+        ):
+            r = Client().post(
+                "/login/",
+                {
+                    "action": "register",
+                    "username": "proxied_u1",
+                    "email": "proxied1@example.com",
+                    "password": "StrongPassword123",
+                    "confirm_password": "StrongPassword123",
+                    "agree_terms": "on",
+                },
+                REMOTE_ADDR="127.0.0.1",
+                HTTP_X_FORWARDED_FOR="203.0.113.10",
+                HTTP_HOST="localhost",
+            )
+            assert r.status_code == 200, f"Expected 200, got {r.status_code}"
+            u = get_user_by_username("proxied_u1", db_path=db_file)
+            assert u is not None and u["role"] == "user", f"Expected role 'user', got {u}"
+
+    # 2. Production mode with loopback REMOTE_ADDR and no X-Forwarded-For
+    with tempfile.TemporaryDirectory() as tmp:
+        db_file = Path(tmp) / "prod.db"
+        init_db(db_file)
+        with patch.dict(
+            os.environ, {"USE_SQLITE": "1", "THREATFORGE_DB_PATH": str(db_file)}, clear=False
+        ), override_settings(
+            IS_PRODUCTION=True,
+            ALLOWED_HOSTS=["localhost", "testserver"],
+            SESSION_ENGINE="django.contrib.sessions.backends.cache",
+        ):
+            r = Client().post(
+                "/login/",
+                {
+                    "action": "register",
+                    "username": "prod_u1",
+                    "email": "prod1@example.com",
+                    "password": "StrongPassword123",
+                    "confirm_password": "StrongPassword123",
+                    "agree_terms": "on",
+                },
+                REMOTE_ADDR="127.0.0.1",
+                HTTP_HOST="localhost",
+            )
+            assert r.status_code == 200, f"Expected 200, got {r.status_code}"
+            u = get_user_by_username("prod_u1", db_path=db_file)
+            assert u is not None and u["role"] == "user", f"Expected role 'user', got {u}"
+
+    # 3. Local dev mode (non-production, loopback REMOTE_ADDR, no X-Forwarded-For):
+    # first user becomes admin, second user stays regular user.
+    with tempfile.TemporaryDirectory() as tmp:
+        db_file = Path(tmp) / "local.db"
+        init_db(db_file)
+        with patch.dict(
+            os.environ, {"USE_SQLITE": "1", "THREATFORGE_DB_PATH": str(db_file)}, clear=False
+        ), override_settings(
+            IS_PRODUCTION=False,
+            ALLOWED_HOSTS=["localhost", "testserver"],
+            SESSION_ENGINE="django.contrib.sessions.backends.cache",
+        ):
+            client = Client()
+            r1 = client.post(
+                "/login/",
+                {
+                    "action": "register",
+                    "username": "local_u1",
+                    "email": "local1@example.com",
+                    "password": "StrongPassword123",
+                    "confirm_password": "StrongPassword123",
+                    "agree_terms": "on",
+                },
+                REMOTE_ADDR="127.0.0.1",
+                HTTP_HOST="localhost",
+            )
+            r2 = client.post(
+                "/login/",
+                {
+                    "action": "register",
+                    "username": "local_u2",
+                    "email": "local2@example.com",
+                    "password": "StrongPassword123",
+                    "confirm_password": "StrongPassword123",
+                    "agree_terms": "on",
+                },
+                REMOTE_ADDR="127.0.0.1",
+                HTTP_HOST="localhost",
+            )
+            assert r1.status_code == 200 and r2.status_code == 200
+            u1 = get_user_by_username("local_u1", db_path=db_file)
+            u2 = get_user_by_username("local_u2", db_path=db_file)
+            assert u1 is not None and u1["role"] == "admin", f"Expected first local user admin, got {u1}"
+            assert u2 is not None and u2["role"] == "user", f"Expected second local user user, got {u2}"
+
+
 if __name__ == "__main__":
     print("Running ThreatForge audit checklist verification suite...\n")
     suite = [
@@ -626,6 +731,7 @@ if __name__ == "__main__":
         ("Atomic scan rate limiting & concurrency caps", test_atomic_scan_rate_limit_and_concurrency),
         ("Per-scan CSV formula sanitization", test_csv_formula_sanitization),
         ("Paginated scan history without embedded report JSON", test_history_pagination_and_no_embedded_report_json),
+        ("First-user admin bootstrap disabled in prod/proxied requests", test_first_user_admin_bootstrap_guard),
     ]
     results = [run_test(name, fn) for name, fn in suite]
     teardown_test_environment()
